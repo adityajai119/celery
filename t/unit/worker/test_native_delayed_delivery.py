@@ -18,7 +18,7 @@ from celery.worker.consumer.delayed_delivery import MAX_RETRIES, RETRY_INTERVAL,
 class test_DelayedDelivery:
     @patch('celery.worker.consumer.delayed_delivery.detect_quorum_queues', return_value=[False, ""])
     def test_include_if_no_quorum_queues_detected(self, _):
-        consumer_mock = Mock()
+        consumer_mock = MagicMock()
 
         delayed_delivery = DelayedDelivery(consumer_mock)
 
@@ -26,11 +26,28 @@ class test_DelayedDelivery:
 
     @patch('celery.worker.consumer.delayed_delivery.detect_quorum_queues', return_value=[True, ""])
     def test_include_if_quorum_queues_detected(self, _):
-        consumer_mock = Mock()
+        consumer_mock = MagicMock()
 
         delayed_delivery = DelayedDelivery(consumer_mock)
 
         assert delayed_delivery.include_if(consumer_mock) is True
+
+    @patch('celery.worker.consumer.delayed_delivery.detect_quorum_queues', return_value=[True, ""])
+    def test_include_if_releases_connection_used_for_driver_type(self, detect):
+        # Leftover transports inherited by embedded beat close their fds when
+        # collected, which can hit beat's schedule file. See issue #11319.
+        consumer_mock = Mock()
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.transport.driver_type = 'redis'
+        consumer_mock.app.connection_for_write.return_value = connection
+
+        delayed_delivery = DelayedDelivery(consumer_mock)
+
+        assert delayed_delivery.include_if(consumer_mock) is True
+        connection.__enter__.assert_called_once()
+        connection.__exit__.assert_called_once()
+        detect.assert_called_once_with(consumer_mock.app, 'redis')
 
     def test_start_native_delayed_delivery_direct_exchange(self, caplog):
         consumer_mock = MagicMock()
